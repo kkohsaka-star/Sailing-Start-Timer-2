@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    
+    <!-- PWA Basic Meta Tags -->
+    <meta name="theme-color" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="RaceTimer">
+    
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/806/806567.png">
+    
+    <title>Sailing Race Timer (Precise)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&display=swap');
+        body { background-color: #0f172a; color: #f8fafc; font-family: 'JetBrains+Mono', monospace; touch-action: manipulation; overflow: hidden; }
+        .timer-display { font-size: 25vw; line-height: 1; text-shadow: 0 0 20px rgba(56, 189, 248, 0.5); }
+        .btn-active { background-color: #0284c7 !important; border-color: #7dd3fc !important; transform: scale(0.98); }
+        .pulse { animation: pulse-red 1s infinite; }
+        @keyframes pulse-red { 0% { color: #f8fafc; } 50% { color: #ef4444; } 100% { color: #f8fafc; } }
+        * { -webkit-user-select: none; user-select: none; }
+        .switch { position: relative; display: inline-block; width: 60px; height: 34px; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #475569; transition: .4s; border-radius: 34px; }
+        .slider:before { position: absolute; content: ""; height: 26px; width: 26px; left: 4px; bottom: 4px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: #0ea5e9; }
+        input:checked + .slider:before { transform: translateX(26px); }
+    </style>
+</head>
+<body class="flex flex-col h-screen p-4">
+
+    <!-- Header / Controls -->
+    <div class="flex justify-between items-center mb-2 flex-wrap gap-2">
+        <div id="status-label" class="text-xl font-bold text-sky-400">READY</div>
+        
+        <div class="flex items-center gap-3">
+            <!-- 1s countdown trigger setting -->
+            <div class="flex items-center gap-2 bg-slate-800/50 px-3 py-1.5 rounded-full">
+                <span class="text-xs font-bold text-slate-300">1s COUNT</span>
+                <select id="precise-seconds-select" onchange="handlePreciseSecondsChange(this.value)" class="bg-slate-700 text-white text-xs font-bold rounded px-2 py-1 outline-none border border-slate-600">
+                    <option value="10">10s</option>
+                    <option value="20">20s</option>
+                    <option value="30">30s</option>
+                    <option value="40">40s</option>
+                    <option value="50">50s</option>
+                    <option value="60">60s</option>
+                    <option value="70">70s</option>
+                    <option value="80">80s</option>
+                    <option value="90">90s</option>
+                </select>
+            </div>
+
+            <!-- Voice Toggle -->
+            <div class="flex items-center gap-2 bg-slate-800/50 px-3 py-1.5 rounded-full">
+                <span class="text-xs font-bold text-slate-300">VOICE</span>
+                <label class="switch">
+                    <input type="checkbox" id="voice-toggle" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- Timer Display -->
+    <div class="flex-grow flex items-center justify-center">
+        <div id="timer" class="timer-display font-bold">05:00</div>
+    </div>
+
+    <!-- Mode Buttons -->
+    <div class="grid grid-cols-3 gap-3 mb-6">
+        <button onclick="setTimer(300, this)" class="mode-btn bg-slate-800 border-2 border-slate-700 py-4 rounded-xl text-xl font-bold">5min</button>
+        <button onclick="setTimer(240, this)" class="mode-btn bg-slate-800 border-2 border-slate-700 py-4 rounded-xl text-xl font-bold">4min</button>
+        <button onclick="setTimer(60, this)" class="mode-btn bg-slate-800 border-2 border-slate-700 py-4 rounded-xl text-xl font-bold">1min</button>
+    </div>
+
+    <!-- Main Controls -->
+    <div class="grid grid-cols-2 gap-4 mb-8">
+        <button id="start-stop-btn" onclick="toggleTimer()" class="bg-emerald-600 text-white py-8 rounded-2xl text-3xl font-black shadow-lg active:bg-emerald-700 transition-all">START</button>
+        <button onclick="syncTimer()" class="bg-amber-500 text-white py-8 rounded-2xl text-3xl font-black shadow-lg active:bg-amber-600 transition-all">SYNC</button>
+    </div>
+
+    <!-- Reset -->
+    <div class="mt-auto">
+        <button onclick="resetTimer()" class="w-full bg-slate-700 text-slate-300 py-4 rounded-xl text-lg font-bold">RESET TO 5:00</button>
+    </div>
+
+    <script>
+        // PWA Setup
+        (function(){const m={"name":"Sailing Race Timer","short_name":"RaceTimer","start_url":".","display":"standalone","background_color":"#0f172a","theme_color":"#0f172a","icons":[{"src":"https://cdn-icons-png.flaticon.com/512/806/806567.png","sizes":"512x512","type":"image/png"}]};const b=new Blob([JSON.stringify(m)],{type:'application/json'});const u=URL.createObjectURL(b);const l=document.createElement('link');l.rel='manifest';l.href=u;document.head.appendChild(l);})();
+
+        let targetTime = null; // 終了予定時刻（ミリ秒）
+        let initialSeconds = 300; // 設定された秒数
+        let timeLeft = 300;
+        let timerId = null;
+        let isRunning = false;
+        let lastAnnouncedSecond = -1; // 同じ秒数で何度も発声しないためのガード
+        let preciseCountdownStart = 10; // 1秒ごとの音声カウントダウンを開始する秒数（デフォルトは10秒前）
+
+        const timerDisplay = document.getElementById('timer');
+        const startStopBtn = document.getElementById('start-stop-btn');
+        const statusLabel = document.getElementById('status-label');
+        const voiceToggle = document.getElementById('voice-toggle');
+        const preciseSelect = document.getElementById('precise-seconds-select');
+
+        function announce(text) {
+            if (!voiceToggle.checked) return;
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = 'en-US';
+            u.rate = 1.4;
+            window.speechSynthesis.speak(u);
+        }
+
+        function formatTime(seconds) {
+            const s = Math.max(0, seconds);
+            const m = Math.floor(s / 60);
+            const sec = s % 60;
+            return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+        }
+
+        function updateDisplay(seconds) {
+            const s = Math.max(0, seconds);
+            timerDisplay.textContent = formatTime(s);
+            
+            if (s <= 10 && s > 0 && isRunning) timerDisplay.classList.add('pulse');
+            else timerDisplay.classList.remove('pulse');
+
+            if (s <= 0 && isRunning) {
+                statusLabel.textContent = "START!";
+                statusLabel.className = "text-xl font-bold text-emerald-400";
+                stopTimer();
+                announce("Start!");
+            }
+        }
+
+        function handlePreciseSecondsChange(value) {
+            preciseCountdownStart = parseInt(value, 10);
+            announce(`${preciseCountdownStart} seconds`);
+        }
+
+        /**
+         * 音声ガイダンスの判定ロジック
+         */
+        function checkVoiceGuidance(time) {
+            if (time < 0 || time === lastAnnouncedSecond) return;
+            
+            // 1. 設定秒数以下 (1秒ごと)
+            if (time <= preciseCountdownStart) {
+                announce(time.toString());
+            }
+            // 2. 1分前〜設定秒数直前まで (5秒ごと)
+            else if (time <= 60 && time % 5 === 0) {
+                if (time === 60) announce("One minute");
+                else if (time === 30) announce("Thirty seconds");
+                else announce(time.toString());
+            }
+            // 3. 4分前〜1分15秒前 (15秒ごと)
+            else if (time <= 240 && time % 15 === 0) {
+                const mins = Math.floor(time / 60);
+                const secs = time % 60;
+                announce(secs === 0 ? mins + " minutes" : mins + " " + secs);
+            }
+            // 4. 4分より前 (30秒ごと)
+            else if (time > 240 && time % 30 === 0) {
+                const mins = Math.floor(time / 60);
+                announce(time % 60 === 0 ? mins + " minutes" : mins + " thirty");
+            }
+            
+            lastAnnouncedSecond = time;
+        }
+
+        function startTimer() {
+            if (isRunning) return;
+            isRunning = true;
+            targetTime = Date.now() + (timeLeft * 1000);
+            
+            startStopBtn.textContent = "STOP";
+            startStopBtn.classList.replace('bg-emerald-600', 'bg-rose-600');
+            statusLabel.textContent = "RACING";
+
+            timerId = setInterval(() => {
+                const now = Date.now();
+                const diff = targetTime - now;
+                timeLeft = Math.ceil(diff / 1000);
+
+                if (timeLeft <= 0) {
+                    timeLeft = 0;
+                    updateDisplay(0);
+                    return;
+                }
+
+                checkVoiceGuidance(timeLeft);
+                updateDisplay(timeLeft);
+            }, 100); // 0.1秒ごとにチェックしてラグを完全に排除
+        }
+
+        function stopTimer() {
+            isRunning = false;
+            clearInterval(timerId);
+            startStopBtn.textContent = "START";
+            startStopBtn.classList.replace('bg-rose-600', 'bg-emerald-600');
+        }
+
+        function setTimer(seconds, element) {
+            stopTimer();
+            initialSeconds = seconds;
+            timeLeft = seconds;
+            lastAnnouncedSecond = -1;
+            updateDisplay(timeLeft);
+            statusLabel.textContent = "READY";
+            statusLabel.className = "text-xl font-bold text-sky-400";
+            
+            document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.remove('btn-active'));
+            if (element) element.classList.add('btn-active');
+            
+            const mins = seconds / 60;
+            announce(mins + (mins === 1 ? " minute" : " minutes"));
+        }
+
+        function syncTimer() {
+            if (!isRunning) return;
+            const currentSeconds = timeLeft;
+            let syncedSeconds;
+            if (currentSeconds % 60 > 30) syncedSeconds = Math.ceil(currentSeconds / 60) * 60;
+            else syncedSeconds = Math.floor(currentSeconds / 60) * 60;
+            
+            timeLeft = syncedSeconds;
+            targetTime = Date.now() + (timeLeft * 1000);
+            announce("Synced");
+            updateDisplay(timeLeft);
+        }
+
+        function toggleTimer() { isRunning ? stopTimer() : startTimer(); }
+        function resetTimer() { setTimer(300, document.querySelectorAll('.mode-btn')[0]); }
+
+        setTimer(300, document.querySelectorAll('.mode-btn')[0]);
+    </script>
+</body>
+</html>
